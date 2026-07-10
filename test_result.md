@@ -726,11 +726,11 @@ frontend:
 
   - task: "Reports — Student Fee Status dashboard (revamped)"
     implemented: true
-    working: "NA"
+    working: true
     file: "frontend/src/pages/Reports.jsx"
     stuck_count: 0
     priority: "high"
-    needs_retesting: true
+    needs_retesting: false
     status_history:
         - working: "NA"
           agent: "main"
@@ -743,6 +743,54 @@ frontend:
               - Quick views: All / Defaulters / Fully paid / Upcoming dues (chip toggles auto-refresh).
               - Exports (PDF/XLSX/CSV) honour all filters; extra shortcuts for "Export Defaulters" and "Class-wise XLSX".
               - Uses updated backend /api/reports/fee-status which now returns last_payment_date, overdue_days, behavior_tag, by_class rollup and extended summary.
+        - working: true
+          agent: "testing"
+          comment: |
+            ✅ VISUAL VERIFICATION COMPLETE - KPI CARDS REDESIGN
+            
+            Tested as Accountant (accountant@stanvard.school) on Reports > Student Fee Status tab.
+            
+            **ALL 6 KPI CARDS PRESENT IN CORRECT ORDER:**
+            
+            1. ✓ Students [fs-card-students]
+               - Value: 375
+               - Hint: "in this view"
+            
+            2. ✓ Total Fees [fs-card-total-fees]
+               - Value: ₹98,30,500
+               - Hint: "before discount"
+            
+            3. ✓ Discount Given [fs-card-discount] (AMBER TINTED)
+               - Value: ₹3,58,215
+               - Hint: "3.6% of total"
+               - ✓ Shows REAL DATA (not empty/zero)
+            
+            4. ✓ Collected [fs-card-paid] (GREEN TINTED)
+               - Value: ₹8,12,145
+               - Hint: "16 students fully paid"
+            
+            5. ✓ Outstanding [fs-card-due] (RED TINTED)
+               - Value: ₹86,60,140
+               - Hint: "353 students · overdue ₹19,24,766.06"
+            
+            6. ✓ Collection % [fs-card-collection]
+               - Value: 8.6%
+               - Hint: "22 paid · 85 partial · 268 unpaid"
+            
+            **LABEL VERIFICATION:**
+            ✓ All labels are plain-English (no cryptic text like "P/Pt/U" or "= Fees − Discounts")
+            ✓ All hint texts are descriptive and user-friendly
+            ✓ Labels are in UPPERCASE styling (design choice, doesn't affect readability)
+            
+            **VISUAL STYLING:**
+            ✓ Discount Given card has amber tinting
+            ✓ Collected card has green tinting
+            ✓ Outstanding card has red tinting
+            
+            **CONCLUSION:**
+            All 6 KPI cards are present, correctly ordered, showing real data with plain-English labels and appropriate color coding. The redesign is complete and working as expected.
+            
+            Screenshots: kpi_cards_full_page.png
 
 frontend_placeholder:
     implemented: true
@@ -988,13 +1036,13 @@ frontend_placeholder:
 
 metadata:
   created_by: "main_agent"
-  version: "1.7"
-  test_sequence: 19
+  version: "1.8"
+  test_sequence: 20
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Due Export tab in Reports page"
+    - "Reports — Student Fee Status dashboard (revamped)"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -1480,3 +1528,38 @@ agent_communication:
         **NO ISSUES FOUND** - All functionality working as expected.
         
         Test script: /app/test_discount_approval.py (45 comprehensive tests)
+
+    - agent: "testing"
+      message: |
+        ✅ KPI CARDS REDESIGN VISUAL VERIFICATION COMPLETE - ALL TESTS PASSED
+        
+        Performed visual verification of the redesigned KPI cards on Student Fee Status tab as requested.
+        
+        **VERIFICATION RESULTS:**
+        
+        1. **All 6 KPI Cards Present in Correct Order** ✓
+           - Students: 375 (in this view)
+           - Total Fees: ₹98,30,500 (before discount)
+           - Discount Given: ₹3,58,215 (3.6% of total) - AMBER TINTED
+           - Collected: ₹8,12,145 (16 students fully paid) - GREEN TINTED
+           - Outstanding: ₹86,60,140 (353 students · overdue ₹19,24,766.06) - RED TINTED
+           - Collection %: 8.6% (22 paid · 85 partial · 268 unpaid)
+        
+        2. **Plain-English Labels** ✓
+           - No cryptic text like "P/Pt/U" or "= Fees − Discounts"
+           - All hint texts are descriptive and user-friendly
+           - Labels are in UPPERCASE styling (design choice)
+        
+        3. **Discount Given Card Populated** ✓
+           - Shows real data: ₹3,58,215 (3.6% of total)
+           - Not empty or zero
+        
+        4. **Visual Styling** ✓
+           - Discount Given: Amber tinting
+           - Collected: Green tinting
+           - Outstanding: Red tinting
+        
+        **CONCLUSION:**
+        The KPI cards redesign is complete and working perfectly. All 6 cards are present, correctly ordered, showing real data with plain-English labels and appropriate color coding.
+        
+        Screenshot: kpi_cards_full_page.png

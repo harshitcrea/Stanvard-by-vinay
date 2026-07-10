@@ -585,36 +585,55 @@ export default function ReportsPage() {
 
           {feeStatusData && (
             <>
-              {/* Summary cards */}
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
-                <Card className="p-3 border-border" data-testid="fs-card-students">
-                  <div className="text-xs uppercase text-muted-foreground">Students</div>
-                  <div className="h-font text-lg font-semibold">{feeStatusData.count}</div>
-                </Card>
-                <Card className="p-3 border-border" data-testid="fs-card-expected">
-                  <div className="text-xs uppercase text-muted-foreground">Expected</div>
-                  <div className="h-font text-lg font-semibold tabular-nums">{shortMoney(feeStatusData.summary.total_expected)}</div>
-                  <div className="text-[10px] text-muted-foreground">= Fees − Discounts</div>
-                </Card>
-                <Card className="p-3 border-border bg-[#E6F6F4]" data-testid="fs-card-paid">
-                  <div className="text-xs uppercase text-[#0F766E]">Paid</div>
-                  <div className="h-font text-lg font-semibold tabular-nums">{shortMoney(feeStatusData.summary.total_paid)}</div>
-                  <div className="text-[10px] text-[#0F766E]/80">Fully paid: {feeStatusData.summary.fully_paid_count || 0}</div>
-                </Card>
-                <Card className="p-3 border-border bg-[#FEE4E2]" data-testid="fs-card-due">
-                  <div className="text-xs uppercase text-[#B42318]">Due</div>
-                  <div className="h-font text-lg font-semibold tabular-nums">{shortMoney(feeStatusData.summary.total_due)}</div>
-                  <div className="text-[10px] text-[#B42318]/80">
-                    {feeStatusData.summary.students_with_dues || 0} students · overdue {shortMoney(feeStatusData.summary.total_overdue_amount || 0)}
-                  </div>
-                </Card>
-                <Card className="p-3 border-border" data-testid="fs-card-collection">
-                  <div className="text-xs uppercase text-muted-foreground">Collection %</div>
-                  <div className="h-font text-lg font-semibold tabular-nums">{feeStatusData.summary.collection_percent}%</div>
-                  <div className="text-[10px] text-muted-foreground">
-                    P/Pt/U · {feeStatusData.summary.paid_count} / {feeStatusData.summary.partial_count} / {feeStatusData.summary.unpaid_count}
-                  </div>
-                </Card>
+              {/* Summary cards — simplified, plain-English labels */}
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
+                <KpiCard
+                  testId="fs-card-students"
+                  label="Students"
+                  value={feeStatusData.count}
+                  hint="in this view"
+                />
+                <KpiCard
+                  testId="fs-card-total-fees"
+                  label="Total Fees"
+                  value={shortMoney(feeStatusData.summary.total_gross_expected || feeStatusData.summary.total_expected)}
+                  hint="before discount"
+                />
+                <KpiCard
+                  testId="fs-card-discount"
+                  label="Discount Given"
+                  value={shortMoney(feeStatusData.summary.total_discount || 0)}
+                  hint={
+                    (feeStatusData.summary.total_gross_expected || 0) > 0
+                      ? `${Math.round(((feeStatusData.summary.total_discount || 0) / feeStatusData.summary.total_gross_expected) * 1000) / 10}% of total`
+                      : 'concessions applied'
+                  }
+                  tone="amber"
+                />
+                <KpiCard
+                  testId="fs-card-paid"
+                  label="Collected"
+                  value={shortMoney(feeStatusData.summary.total_paid)}
+                  hint={`${feeStatusData.summary.fully_paid_count || 0} students fully paid`}
+                  tone="green"
+                />
+                <KpiCard
+                  testId="fs-card-due"
+                  label="Outstanding"
+                  value={shortMoney(feeStatusData.summary.total_due)}
+                  hint={
+                    (feeStatusData.summary.students_with_dues || 0) > 0
+                      ? `${feeStatusData.summary.students_with_dues} students · overdue ${shortMoney(feeStatusData.summary.total_overdue_amount || 0)}`
+                      : 'no dues pending'
+                  }
+                  tone="red"
+                />
+                <KpiCard
+                  testId="fs-card-collection"
+                  label="Collection %"
+                  value={`${feeStatusData.summary.collection_percent}%`}
+                  hint={`${feeStatusData.summary.paid_count} paid · ${feeStatusData.summary.partial_count} partial · ${feeStatusData.summary.unpaid_count} unpaid`}
+                />
               </div>
 
               {/* Quick views & legend */}
@@ -1015,5 +1034,31 @@ function LegendSwatch({ cls, label }) {
       <span className={`inline-block h-3.5 w-3.5 rounded ${cls}`} />
       <span className="text-muted-foreground">{label}</span>
     </span>
+  );
+}
+
+// Simple KPI card used on the Student Fee Status tab.
+// Colour tones give quick recognition: green = collected, red = outstanding,
+// amber = discount, neutral = counts/percent.
+function KpiCard({ label, value, hint, tone = 'neutral', testId }) {
+  const styles = {
+    neutral: { card: 'bg-white', label: 'text-muted-foreground', value: 'text-slate-900', hint: 'text-muted-foreground' },
+    green:   { card: 'bg-[#E6F6F4] border-[#B7E4DC]', label: 'text-[#0F766E]', value: 'text-[#0F766E]', hint: 'text-[#0F766E]/80' },
+    red:     { card: 'bg-[#FEE4E2] border-[#FBB4AB]', label: 'text-[#B42318]', value: 'text-[#B42318]', hint: 'text-[#B42318]/80' },
+    amber:   { card: 'bg-[#FEF3C7] border-[#FDE68A]', label: 'text-[#92400E]', value: 'text-[#92400E]', hint: 'text-[#92400E]/80' },
+  }[tone] || { card: 'bg-white', label: 'text-muted-foreground', value: 'text-slate-900', hint: 'text-muted-foreground' };
+  return (
+    <div
+      data-testid={testId}
+      className={`p-3.5 rounded-lg border ${styles.card} transition-shadow hover:shadow-sm`}
+    >
+      <div className={`text-[11px] font-medium uppercase tracking-wide ${styles.label}`}>{label}</div>
+      <div className={`h-font text-xl md:text-2xl font-semibold tabular-nums leading-tight mt-1 ${styles.value}`}>
+        {value ?? '—'}
+      </div>
+      {hint && (
+        <div className={`text-[11px] mt-1 ${styles.hint}`}>{hint}</div>
+      )}
+    </div>
   );
 }
