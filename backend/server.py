@@ -2000,7 +2000,8 @@ async def report_fee_status(request: Request, current=Depends(get_current_user),
                             payment_date_start: Optional[str] = None,
                             payment_date_end: Optional[str] = None,
                             quick_view: Optional[str] = None,      # defaulters|fully_paid|upcoming
-                            behavior: Optional[str] = None):        # regular|late|defaulter
+                            behavior: Optional[str] = None,        # regular|late|defaulter
+                            as_of_date: Optional[str] = None):     # YYYY-MM-DD — snapshot date
     """Student fee status report.
 
     Supports both:
@@ -2102,9 +2103,15 @@ async def report_fee_status(request: Request, current=Depends(get_current_user),
         if s:
             session_counts[s] = session_counts.get(s, 0) + 1
     current_session = max(session_counts, key=session_counts.get) if session_counts else '2026-27'
-    today_dt = datetime.now()
+    # If an as_of_date is supplied, all "today"-based computations (overdue,
+    # upcoming, monthly status) use that reference date instead of the real
+    # current date. Handy for retro/predictive Due List exports.
+    try:
+        today_dt = datetime.fromisoformat(as_of_date) if as_of_date else datetime.now()
+    except Exception:
+        today_dt = datetime.now()
 
-    today = datetime.now().date().isoformat()
+    today = today_dt.date().isoformat()
 
     def _behavior_tag(paid: float, due: float, overdue_days: int, was_late: bool, expected: float) -> str:
         if expected <= 0:
@@ -2296,7 +2303,10 @@ async def report_monthly_dues_xlsx(request: Request,
                                    current=Depends(get_current_user),
                                    school_id: Optional[str] = None,
                                    class_sections: Optional[str] = None,
-                                   only_with_dues: bool = True):
+                                   only_with_dues: bool = True,
+                                   as_of_date: Optional[str] = None,
+                                   from_date: Optional[str] = None,
+                                   to_date: Optional[str] = None):
     """Export a **Due List** — for each student in the selected classes, list
     monthly-fee status (paid / partial / overdue / upcoming) across all 12
     months of the academic session, along with total due amount and
@@ -2307,17 +2317,56 @@ async def report_monthly_dues_xlsx(request: Request,
         section = all sections). Omit to export all classes.
       - `only_with_dues` (default True): if True, only students who currently
         have Due > 0 are exported.
+      - `as_of_date` (YYYY-MM-DD, optional): use this as the "today" reference
+        when marking months overdue / upcoming. Defaults to today.
+      - `from_date` / `to_date` (YYYY-MM-DD, optional): restrict the exported
+        month columns to those whose calendar (year, month) fall within
+        [from_date, to_date]. Total Due is recomputed as the sum of dues from
+        just those months.
     """
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
     data = await report_fee_status(request, current, school_id, None, None,
                                    class_sections, None, None, None, None,
-                                   None, None, None)
+                                   None, None, None, as_of_date)
     sid = resolve_school_id(current, school_id, request.headers.get('X-School-Id'))
     school = await schools_col.find_one({'id': sid}, {'_id': 0}) or {}
 
+    # ---- Month range filter ----------------------------------------------
+    def _yyyymm(iso: str):
+        try:
+            dt = datetime.fromisoformat(iso)
+            return (dt.year, dt.month)
+        except Exception:
+            return None
+    from_yyyymm = _yyyymm(from_date) if from_date else None
+    to_yyyymm = _yyyymm(to_date) if to_date else None
+
+    def _month_in_range(m):
+        y, mo = m.get('i', 0), 0
+        # `label` looks like "April 2026" — parse using calendar
+        lbl = (m.get('label') or '').strip()
+        try:
+            dt = datetime.strptime(lbl, '%B %Y')
+            key = (dt.year, dt.month)
+        except Exception:
+            return True  # fail-open: include if parsing fails
+        if from_yyyymm and key < from_yyyymm:
+            return False
+        if to_yyyymm and key > to_yyyymm:
+            return False
+        return True
+
     rows = data['rows']
+    # Apply month range filter and recompute per-row 'due' for those months
+    range_applied = bool(from_yyyymm or to_yyyymm)
+    if range_applied:
+        for r in rows:
+            monthly = [m for m in (r.get('monthly_status') or []) if _month_in_range(m)]
+            r['monthly_status'] = monthly
+            r['due'] = round(sum(max(m.get('due') or 0, 0) for m in monthly if m.get('status') in ('overdue', 'partial', 'pending')), 2)
+
     if only_with_dues:
         rows = [r for r in rows if (r.get('due') or 0) > 0]
     # Sort by class → section → name for easy classroom distribution
@@ -2344,10 +2393,17 @@ async def report_monthly_dues_xlsx(request: Request,
     t.font = Font(bold=True, size=14, color='0B2F4A')
     t.alignment = Alignment(horizontal='center')
     ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=8 + len(month_short))
-    m = ws.cell(row=2, column=1,
-                value=f"Session {data.get('academic_session', '')} · {len(rows)} student(s) · "
-                      f"Total due: Rs. {sum(r.get('due', 0) for r in rows):,.2f} · "
-                      f"Generated on {datetime.now().strftime('%d %b %Y, %H:%M')}")
+    meta_parts = [
+        f"Session {data.get('academic_session', '')}",
+        f"{len(rows)} student(s)",
+        f"Total due: Rs. {sum(r.get('due', 0) for r in rows):,.2f}",
+    ]
+    if as_of_date:
+        meta_parts.append(f"As-of: {as_of_date}")
+    if from_date or to_date:
+        meta_parts.append(f"Range: {from_date or 'start'} → {to_date or 'end'}")
+    meta_parts.append(f"Generated on {datetime.now().strftime('%d %b %Y, %H:%M')}")
+    m = ws.cell(row=2, column=1, value=' · '.join(meta_parts))
     m.font = Font(size=10, color='475569')
     m.alignment = Alignment(horizontal='center')
 

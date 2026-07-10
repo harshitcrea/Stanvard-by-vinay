@@ -917,22 +917,138 @@ frontend_placeholder:
             
             CONCLUSION: All mobile responsiveness requirements PASSED. The app is fully responsive on mobile viewport (390x844). No layout issues, no horizontal overflow, all interactive elements accessible and functional.
 
+  - task: "Due Export tab in Reports page"
+    implemented: true
+    working: true
+    file: "frontend/src/pages/Reports.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: |
+            ✅ VISUAL VERIFICATION COMPLETE - ALL TESTS PASSED
+            
+            Performed comprehensive visual verification of the new "Due Export" tab in Reports page:
+            
+            **STEP 1: Login**
+            ✓ Successfully logged in as accountant@stanvard.school
+            ✓ Dashboard loaded correctly
+            
+            **STEP 2: Navigation**
+            ✓ Navigated to Reports page successfully
+            
+            **STEP 3: Tab Verification**
+            ✓ THREE tabs present and correctly labeled:
+              - "Fee Collection" [data-testid="report-tab-collection"]
+              - "Student Fee Status" [data-testid="report-tab-fee-status"]
+              - "Due Export" [data-testid="report-tab-due-export"]
+            
+            **STEP 4: Due Export Tab UI Elements**
+            ✓ Heading "Export Due List" displayed
+            ✓ As-of Date input [data-testid="due-as-of-date"] - defaults to today (2026-07-10)
+            ✓ From Date input [data-testid="due-from-date"] - initially empty
+            ✓ To Date input [data-testid="due-to-date"] - initially empty
+            ✓ Quick Range Select [data-testid="due-range-preset"] present
+            ✓ Classes & Sections popover [data-testid="due-classes-multiselect"] present
+            ✓ "Only students with dues" checkbox [data-testid="due-only-with-dues"] - checked by default
+            ✓ "Export Due List (XLSX)" button [data-testid="due-export-btn"] present
+            ✓ Applied summary section showing As-of, Range, and Classes lines
+            
+            **STEP 5: Quick Range Selector**
+            ✓ Selected "Q1 (Apr–Jun)" from Quick Range dropdown
+            ✓ From Date auto-filled to: 2026-04-01
+            ✓ To Date auto-filled to: 2026-06-30
+            ✓ Dates correctly set to Q1 range
+            
+            **STEP 6: Classes & Sections Selector**
+            ✓ Opened Classes & Sections popover
+            ✓ Found and selected "Class II"
+            ✓ Clicked "Done" button to close popover
+            ✓ Class II chip appeared at the bottom showing "Class II · A"
+            ✓ Applied summary updated to show "Classes: Class II (A)"
+            
+            **STEP 7: Export Functionality**
+            ✓ Clicked "Export Due List (XLSX)" button
+            ✓ Download triggered successfully: due_list_2026-04-01_to_2026-06-30.xlsx
+            ✓ Success toast "Due list downloaded" appeared
+            ✓ No console errors found
+            ✓ No error messages on the page
+            
+            **SCREENSHOTS CAPTURED:**
+            - step3_reports_tabs.png (showing all three tabs)
+            - step4_due_export_tab.png (Due Export tab with all UI elements)
+            - step5_q1_selected.png (Q1 range selected with dates auto-filled)
+            - step6_class_selected.png (Class II selected with chip visible)
+            - step7_export_complete.png (Export completed with success toast)
+            
+            **CONCLUSION:**
+            All UI elements render correctly, filters interact as expected, and the export button triggers download without errors. The Due Export tab is fully functional and ready for production use.
+
 metadata:
   created_by: "main_agent"
-  version: "1.6"
-  test_sequence: 18
+  version: "1.7"
+  test_sequence: 19
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Discount approval flow (POST /api/payments/collect gates discounts)"
-    - "Discount approval endpoints (list/count/approve/reject)"
-    - "Owner role RBAC (read access to reports/analytics/users)"
+    - "Due Export tab in Reports page"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
 
 agent_communication:
+    - agent: "testing"
+      message: |
+        ✅ DUE EXPORT TAB VISUAL VERIFICATION COMPLETE - ALL TESTS PASSED
+        
+        Performed quick visual verification of the new "Due Export" tab in Reports page as requested.
+        
+        **VERIFICATION RESULTS:**
+        
+        1. **Reports Tabs** ✓
+           - All THREE tabs present: Fee Collection, Student Fee Status, Due Export
+           - All tabs have correct data-testid attributes
+        
+        2. **Due Export Tab UI Elements** ✓
+           - Heading "Export Due List" displayed
+           - As-of Date input (defaults to today: 2026-07-10)
+           - From Date input (initially empty)
+           - To Date input (initially empty)
+           - Quick Range Select dropdown
+           - Classes & Sections popover
+           - "Only students with dues" checkbox (checked by default)
+           - "Export Due List (XLSX)" button
+           - Applied summary showing As-of, Range, and Classes
+        
+        3. **Quick Range Selector** ✓
+           - Selected "Q1 (Apr–Jun)"
+           - From/To dates auto-filled correctly: 2026-04-01 / 2026-06-30
+        
+        4. **Classes & Sections Selector** ✓
+           - Opened popover successfully
+           - Selected "Class II"
+           - Chip appeared showing "Class II · A"
+           - Applied summary updated correctly
+        
+        5. **Export Functionality** ✓
+           - Export button clicked
+           - Download triggered: due_list_2026-04-01_to_2026-06-30.xlsx
+           - Success toast "Due list downloaded" appeared
+           - No console errors
+           - No error messages on page
+        
+        **SCREENSHOTS:**
+        - step3_reports_tabs.png
+        - step4_due_export_tab.png
+        - step5_q1_selected.png
+        - step6_class_selected.png
+        - step7_export_complete.png
+        
+        **CONCLUSION:**
+        The Due Export tab is fully functional. All UI elements render correctly, filters interact as expected, and the export button triggers download without errors. Ready for production use.
     - agent: "main"
       message: |
         Implemented the Owner discount-approval workflow for Stanvard School ERP.

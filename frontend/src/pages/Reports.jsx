@@ -57,6 +57,15 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(false);
   const [dlLoading, setDlLoading] = useState(false);
 
+  // Due Export tab state
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const sessionStart = '2026-04-01';
+  const [dueAsOf, setDueAsOf] = useState(todayISO);
+  const [dueFrom, setDueFrom] = useState('');
+  const [dueTo, setDueTo] = useState('');
+  const [dueOnlyWithDues, setDueOnlyWithDues] = useState(true);
+  const [dueRangePreset, setDueRangePreset] = useState('all');
+
   const loadClasses = useCallback(async () => {
     if (!activeSchoolId) return;
     const { data } = await api.get('/classes');
@@ -178,12 +187,19 @@ export default function ReportsPage() {
   };
 
   // Download the Monthly Due List — respects current class/section selections.
-  const dlDueList = async () => {
+  // Optional filters (as_of, from, to, only_with_dues) let the Due Export tab
+  // produce a filtered snapshot.
+  const dlDueList = async (opts = {}) => {
     setDlLoading(true);
     try {
-      const params = { only_with_dues: true };
+      const params = {
+        only_with_dues: opts.only_with_dues !== undefined ? opts.only_with_dues : true,
+      };
       const csParam = buildClassSectionsParam(selections);
       if (csParam) params.class_sections = csParam;
+      if (opts.as_of_date) params.as_of_date = opts.as_of_date;
+      if (opts.from_date) params.from_date = opts.from_date;
+      if (opts.to_date) params.to_date = opts.to_date;
       const resp = await api.get('/reports/monthly-dues.xlsx', { params, responseType: 'blob' });
       const blob = new Blob([resp.data], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -191,13 +207,53 @@ export default function ReportsPage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = selections.length === 0 ? 'due_list_all_classes.xlsx' : 'due_list.xlsx';
+      const parts = [];
+      if (opts.from_date || opts.to_date) parts.push(`${opts.from_date || 'start'}_to_${opts.to_date || 'end'}`);
+      else if (opts.as_of_date) parts.push(`as_of_${opts.as_of_date}`);
+      const suffix = parts.length ? `_${parts.join('_')}` : '';
+      a.download = (selections.length === 0 ? 'due_list_all_classes' : 'due_list') + suffix + '.xlsx';
       a.click(); a.remove();
       setTimeout(() => window.URL.revokeObjectURL(url), 60000);
       toast.success('Due list downloaded');
     } catch (err) {
       toast.error(`Failed to download due list: ${err?.response?.data?.detail || err.message}`);
     } finally { setDlLoading(false); }
+  };
+
+  // Apply preset date ranges for Due Export
+  const applyDuePreset = (preset) => {
+    setDueRangePreset(preset);
+    const today = new Date();
+    const iso = (d) => d.toISOString().slice(0, 10);
+    if (preset === 'all') { setDueFrom(''); setDueTo(''); return; }
+    if (preset === 'session') { setDueFrom('2026-04-01'); setDueTo('2027-03-31'); return; }
+    if (preset === 'this_month') {
+      setDueFrom(iso(new Date(today.getFullYear(), today.getMonth(), 1)));
+      setDueTo(iso(new Date(today.getFullYear(), today.getMonth() + 1, 0)));
+      return;
+    }
+    if (preset === 'last_3_months') {
+      setDueFrom(iso(new Date(today.getFullYear(), today.getMonth() - 2, 1)));
+      setDueTo(iso(new Date(today.getFullYear(), today.getMonth() + 1, 0)));
+      return;
+    }
+    if (preset === 'q1') { setDueFrom('2026-04-01'); setDueTo('2026-06-30'); return; }
+    if (preset === 'q2') { setDueFrom('2026-07-01'); setDueTo('2026-09-30'); return; }
+    if (preset === 'q3') { setDueFrom('2026-10-01'); setDueTo('2026-12-31'); return; }
+    if (preset === 'q4') { setDueFrom('2027-01-01'); setDueTo('2027-03-31'); return; }
+  };
+
+  const dlDueExport = () => {
+    if (dueFrom && dueTo && dueFrom > dueTo) {
+      toast.error('From date must be before To date');
+      return;
+    }
+    dlDueList({
+      as_of_date: dueAsOf || undefined,
+      from_date: dueFrom || undefined,
+      to_date: dueTo || undefined,
+      only_with_dues: dueOnlyWithDues,
+    });
   };
 
   const dl = async (ext) => {
@@ -244,6 +300,7 @@ export default function ReportsPage() {
         <TabsList>
           <TabsTrigger value="collection" data-testid="report-tab-collection">Fee Collection</TabsTrigger>
           <TabsTrigger value="fee-status" data-testid="report-tab-fee-status">Student Fee Status</TabsTrigger>
+          <TabsTrigger value="due-export" data-testid="report-tab-due-export">Due Export</TabsTrigger>
         </TabsList>
 
         {/* --------- Fee Collection --------- */}
@@ -689,6 +746,233 @@ export default function ReportsPage() {
               </Card>
             </>
           )}
+        </TabsContent>
+
+        {/* --------- Due Export --------- */}
+        <TabsContent value="due-export">
+          <Card className="p-4 md:p-5 border-border mb-4">
+            <div className="mb-4">
+              <h2 className="h-font text-lg font-semibold flex items-center gap-2">
+                <ListChecks className="h-5 w-5" /> Export Due List
+              </h2>
+              <p className="text-xs text-muted-foreground mt-1">
+                Download an Excel workbook of all students with pending fees, colour-coded month by month.
+                Use the filters below to narrow the export by date, classes and sections.
+              </p>
+            </div>
+
+            {/* Row 1 — Dates */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="grid gap-1.5">
+                <Label className="text-xs">As-of Date</Label>
+                <Input
+                  type="date"
+                  value={dueAsOf}
+                  onChange={(e) => setDueAsOf(e.target.value)}
+                  max={sessionStart > todayISO ? sessionStart : undefined}
+                  data-testid="due-as-of-date"
+                />
+                <span className="text-[10px] text-muted-foreground">Dues are computed as of this date.</span>
+              </div>
+              <div className="grid gap-1.5">
+                <Label className="text-xs">From Date (custom range)</Label>
+                <Input
+                  type="date"
+                  value={dueFrom}
+                  onChange={(e) => { setDueFrom(e.target.value); setDueRangePreset('custom'); }}
+                  data-testid="due-from-date"
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label className="text-xs">To Date (custom range)</Label>
+                <Input
+                  type="date"
+                  value={dueTo}
+                  onChange={(e) => { setDueTo(e.target.value); setDueRangePreset('custom'); }}
+                  data-testid="due-to-date"
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label className="text-xs">Quick Range</Label>
+                <Select value={dueRangePreset} onValueChange={applyDuePreset}>
+                  <SelectTrigger data-testid="due-range-preset"><SelectValue placeholder="Select range" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Months</SelectItem>
+                    <SelectItem value="session">Full Session (Apr–Mar)</SelectItem>
+                    <SelectItem value="this_month">This Month</SelectItem>
+                    <SelectItem value="last_3_months">Last 3 Months</SelectItem>
+                    <SelectItem value="q1">Q1 (Apr–Jun)</SelectItem>
+                    <SelectItem value="q2">Q2 (Jul–Sep)</SelectItem>
+                    <SelectItem value="q3">Q3 (Oct–Dec)</SelectItem>
+                    <SelectItem value="q4">Q4 (Jan–Mar)</SelectItem>
+                    <SelectItem value="custom" disabled>Custom (edit dates above)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* Row 2 — Classes & sections */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3 items-end">
+              <div className="md:col-span-3 grid gap-1.5">
+                <Label className="text-xs flex items-center gap-1">
+                  <Layers className="h-3 w-3" /> Classes &amp; Sections
+                </Label>
+                <Popover open={selectorOpen} onOpenChange={setSelectorOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="w-full flex items-center justify-between gap-2 h-10 px-3 rounded-md border border-border bg-card hover:bg-secondary text-sm text-left transition-colors"
+                      data-testid="due-classes-multiselect"
+                    >
+                      <span className="truncate">
+                        {selections.length === 0
+                          ? <span className="text-muted-foreground">All classes &amp; sections</span>
+                          : <span className="font-medium">{selectionSummary}</span>}
+                      </span>
+                      <ChevronDown className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[420px] p-0" align="start">
+                    {/* Reuse the same content markup — kept inline for simplicity */}
+                    <div className="p-3 border-b border-border">
+                      <div className="relative">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                        <Input
+                          value={selectorSearch}
+                          onChange={(e) => setSelectorSearch(e.target.value)}
+                          placeholder="Search class name…"
+                          className="pl-9 h-9"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between mt-2 text-xs">
+                        <div className="text-muted-foreground">
+                          {selections.length} selected of {classes.reduce((n, c) => n + (c.sections?.length || 1), 0)} available
+                        </div>
+                        {selections.length > 0 && (
+                          <button className="text-[hsl(var(--primary))] hover:underline" onClick={clearSelections}>
+                            Clear all
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="max-h-[320px] overflow-y-auto p-2">
+                      {filteredClassesForSelector.length === 0 && (
+                        <div className="py-6 text-center text-sm text-muted-foreground">No classes match.</div>
+                      )}
+                      {filteredClassesForSelector.map((klass) => {
+                        const secs = klass.sections || [];
+                        const allSel = isClassAllSelected(klass);
+                        return (
+                          <div key={klass.id} className="py-2 px-2 rounded-md hover:bg-secondary/60">
+                            <div className="flex items-center justify-between">
+                              <label className="flex items-center gap-2 cursor-pointer flex-1">
+                                <Checkbox checked={allSel} onCheckedChange={() => toggleClassAllSections(klass)} />
+                                <span className="font-medium text-sm">{klass.name}</span>
+                              </label>
+                              <span className="text-xs text-muted-foreground">
+                                {secs.length ? `${secs.length} section${secs.length === 1 ? '' : 's'}` : 'no sections'}
+                              </span>
+                            </div>
+                            {secs.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 mt-2 pl-6">
+                                {secs.map((sec) => {
+                                  const on = isSectionSelected(klass.id, sec);
+                                  return (
+                                    <button
+                                      key={sec}
+                                      type="button"
+                                      onClick={() => toggleSection(klass, sec)}
+                                      className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
+                                        on
+                                          ? 'bg-[hsl(var(--primary))] text-white border-[hsl(var(--primary))]'
+                                          : 'border-border hover:bg-secondary'
+                                      }`}
+                                    >
+                                      Sec {sec}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="p-2 border-t border-border flex justify-end">
+                      <Button size="sm" onClick={() => setSelectorOpen(false)}>Done</Button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+              <div className="flex items-center gap-2 h-10 pb-0.5">
+                <Checkbox
+                  id="due-only-with-dues"
+                  checked={dueOnlyWithDues}
+                  onCheckedChange={(v) => setDueOnlyWithDues(!!v)}
+                  data-testid="due-only-with-dues"
+                />
+                <label htmlFor="due-only-with-dues" className="text-sm cursor-pointer">Only students with dues</label>
+              </div>
+            </div>
+
+            {/* Selected chips */}
+            {selections.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-border">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground mr-1">Selected:</span>
+                  {selections.map((s) => (
+                    <Badge key={`${s.class_id}:${s.section || ''}`} variant="secondary" className="gap-1 pl-2 pr-1 h-6 text-xs">
+                      {s.class_name}{s.section ? ` · ${s.section}` : ' · All'}
+                      <button type="button" onClick={() => removeSelection(s)} className="ml-1 hover:bg-muted rounded p-0.5">
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Applied summary + Export button */}
+            <div className="mt-5 pt-4 border-t border-border grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+              <div className="text-xs text-muted-foreground leading-relaxed">
+                <div>
+                  <span className="font-medium text-slate-700">As-of:</span> {dueAsOf || todayISO}
+                </div>
+                <div>
+                  <span className="font-medium text-slate-700">Range:</span>{' '}
+                  {dueFrom || dueTo
+                    ? <>{dueFrom || 'session start'} → {dueTo || 'session end'}</>
+                    : <>All 12 months</>}
+                </div>
+                <div>
+                  <span className="font-medium text-slate-700">Classes:</span>{' '}
+                  {selections.length === 0 ? 'All classes' : selectionSummary}
+                </div>
+              </div>
+              <div className="flex md:justify-end">
+                <Button
+                  onClick={dlDueExport}
+                  disabled={dlLoading}
+                  className="gap-2 w-full md:w-auto h-11 px-6"
+                  data-testid="due-export-btn"
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  {dlLoading ? 'Preparing…' : 'Export Due List (XLSX)'}
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {/* Guidance card */}
+          <Card className="p-4 border-border bg-muted/30">
+            <div className="text-xs text-muted-foreground leading-relaxed space-y-1">
+              <div className="font-semibold text-slate-700 text-sm mb-1">How this works</div>
+              <div>• Every row shows a student's 12-month fee schedule, colour-coded by status.</div>
+              <div>• The <span className="font-medium">As-of date</span> tells the system which months should count as overdue vs upcoming.</div>
+              <div>• The <span className="font-medium">custom range</span> restricts which month columns are exported and re-sums Total Due for that window.</div>
+              <div>• Leaving classes empty exports all classes; otherwise the selected class/section combinations are used.</div>
+            </div>
+          </Card>
         </TabsContent>
       </Tabs>
     </AppShell>
