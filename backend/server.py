@@ -22,6 +22,7 @@ from database import (
     attendance_col, homework_col, timetable_col,
     events_col, circulars_col, gallery_col, staff_col,
     notifications_col, audit_col, settings_col,
+    discount_approvals_col,
     get_next_sequence,
 )
 from models import (
@@ -32,6 +33,7 @@ from models import (
     FeeHead, FeeHeadCreate, FeePlan, FeePlanCreate, FeeAssignment, FeeAssignmentCreate,
     FeeAssignmentUpdate, FeeAssignmentItem,
     Payment, PaymentCreate, PaymentLineItem, PaymentEdit, PaymentVoid,
+    DiscountApproval, DiscountApprovalReview,
     RazorpayOrderRequest, RazorpayVerifyRequest,
     AttendanceRecord, AttendanceBulkMark,
     Homework, HomeworkCreate,
@@ -842,11 +844,211 @@ async def _finalize_payment(school_id: str, body: PaymentCreate, current: dict,
     return payment
 
 
-@api.post('/payments/collect', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant'))])
+@api.post('/payments/collect', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant', 'owner'))])
 async def collect_payment(body: PaymentCreate, request: Request, current=Depends(get_current_user)):
     sid = resolve_school_id(current, body.school_id, request.headers.get('X-School-Id'))
+    # Discounted payments require owner approval before receipt is generated.
+    # Super_admin bypasses approval (they own the system).
+    if float(body.discount or 0) > 0 and current.get('role') != 'super_admin':
+        if not (body.discount_reason and body.discount_reason.strip()):
+            raise HTTPException(400, 'Discount reason is required when a discount is applied')
+        student = await students_col.find_one({'id': body.student_id}, {'_id': 0})
+        if not student:
+            raise HTTPException(404, 'Student not found')
+        klass = None
+        if student.get('class_id'):
+            klass = await classes_col.find_one({'id': student['class_id']}, {'_id': 0})
+        subtotal = sum(i.amount for i in body.items)
+        total = subtotal + float(body.late_fee or 0) - float(body.discount or 0)
+        approval = DiscountApproval(
+            school_id=sid,
+            student_id=student['id'],
+            student_name=student.get('full_name', ''),
+            class_id=student.get('class_id'),
+            class_name=(klass or {}).get('name'),
+            section=student.get('section'),
+            admission_number=student.get('admission_number'),
+            items=body.items,
+            subtotal=subtotal,
+            discount=float(body.discount or 0),
+            late_fee=float(body.late_fee or 0),
+            total=total,
+            payment_mode=body.payment_mode,
+            txn_ref=body.txn_ref,
+            remarks=body.remarks,
+            discount_reason=body.discount_reason.strip(),
+            status='pending',
+            requested_by_id=current.get('id'),
+            requested_by_name=current.get('full_name'),
+            requested_by_role=current.get('role'),
+        )
+        await discount_approvals_col.insert_one(approval.model_dump())
+        await log_audit(action='discount_approval.request', current_user=current, school_id=sid,
+                        entity_type='discount_approval', entity_id=approval.id,
+                        details={'student': student.get('full_name'), 'discount': approval.discount,
+                                 'reason': approval.discount_reason})
+        return {
+            'status': 'pending_approval',
+            'approval_id': approval.id,
+            'message': 'Discount requires owner approval. Receipt will be generated after approval.',
+            'approval': approval.model_dump(),
+        }
+    # No discount (or super_admin) — collect immediately
     payment = await _finalize_payment(sid, body, current)
     return payment.model_dump()
+
+
+# ================= DISCOUNT APPROVAL ENDPOINTS =================
+@api.get('/discount-approvals')
+async def list_discount_approvals(request: Request,
+                                  status: Optional[str] = None,
+                                  current=Depends(get_current_user)):
+    role = current.get('role')
+    if role not in ('owner', 'super_admin', 'school_admin', 'accountant'):
+        raise HTTPException(403, 'Forbidden')
+    query: Dict[str, Any] = {}
+    if status:
+        query['status'] = status
+    # Scope by school for non super_admin
+    if role != 'super_admin':
+        sid = current.get('school_id')
+        # Owners: if they have a school_id, scope; else show all (multi-branch owners).
+        if role != 'owner' or sid:
+            if sid:
+                query['school_id'] = sid
+        # school_admin/accountant only see their own submissions
+        if role in ('school_admin', 'accountant'):
+            query['requested_by_id'] = current.get('id')
+    else:
+        x_sid = request.headers.get('X-School-Id')
+        if x_sid:
+            query['school_id'] = x_sid
+    docs = await discount_approvals_col.find(query, {'_id': 0}).sort('requested_at', -1).to_list(length=1000)
+    return docs
+
+
+@api.get('/discount-approvals/pending-count')
+async def pending_discount_approvals_count(request: Request, current=Depends(get_current_user)):
+    role = current.get('role')
+    if role not in ('owner', 'super_admin', 'school_admin', 'accountant'):
+        return {'count': 0}
+    query: Dict[str, Any] = {'status': 'pending'}
+    if role != 'super_admin':
+        sid = current.get('school_id')
+        if sid and role != 'owner':
+            query['school_id'] = sid
+        elif sid and role == 'owner':
+            query['school_id'] = sid
+        if role in ('school_admin', 'accountant'):
+            query['requested_by_id'] = current.get('id')
+    else:
+        x_sid = request.headers.get('X-School-Id')
+        if x_sid:
+            query['school_id'] = x_sid
+    count = await discount_approvals_col.count_documents(query)
+    return {'count': count}
+
+
+@api.get('/discount-approvals/{approval_id}')
+async def get_discount_approval(approval_id: str, current=Depends(get_current_user)):
+    role = current.get('role')
+    if role not in ('owner', 'super_admin', 'school_admin', 'accountant'):
+        raise HTTPException(403, 'Forbidden')
+    doc = await discount_approvals_col.find_one({'id': approval_id}, {'_id': 0})
+    if not doc:
+        raise HTTPException(404, 'Approval not found')
+    # school_admin/accountant may only see own
+    if role in ('school_admin', 'accountant') and doc.get('requested_by_id') != current.get('id'):
+        raise HTTPException(403, 'Forbidden')
+    return doc
+
+
+@api.post('/discount-approvals/{approval_id}/approve',
+          dependencies=[Depends(require_roles('owner', 'super_admin'))])
+async def approve_discount_request(approval_id: str, body: DiscountApprovalReview,
+                                   current=Depends(get_current_user)):
+    doc = await discount_approvals_col.find_one({'id': approval_id}, {'_id': 0})
+    if not doc:
+        raise HTTPException(404, 'Approval not found')
+    if doc.get('status') != 'pending':
+        raise HTTPException(400, f"Approval already {doc.get('status')}")
+    # Build a PaymentCreate and run through _finalize_payment as the ORIGINAL requester
+    requester = await users_col.find_one({'id': doc.get('requested_by_id')}, {'_id': 0})
+    acting_user = requester or current
+    pc = PaymentCreate(
+        school_id=doc['school_id'],
+        student_id=doc['student_id'],
+        items=[PaymentLineItem(**i) for i in doc.get('items', [])],
+        discount=doc.get('discount', 0.0),
+        late_fee=doc.get('late_fee', 0.0),
+        payment_mode=doc.get('payment_mode', 'cash'),
+        txn_ref=doc.get('txn_ref'),
+        remarks=doc.get('remarks'),
+    )
+    payment = await _finalize_payment(doc['school_id'], pc, acting_user)
+    # Stamp approval trail on the payment doc itself
+    await payments_col.update_one(
+        {'id': payment.id},
+        {'$set': {
+            'discount_approval_id': approval_id,
+            'discount_reason': doc.get('discount_reason'),
+            'discount_approved_by_id': current.get('id'),
+            'discount_approved_by_name': current.get('full_name'),
+            'discount_approved_at': now_iso(),
+        }}
+    )
+    await discount_approvals_col.update_one(
+        {'id': approval_id},
+        {'$set': {
+            'status': 'approved',
+            'reviewed_by_id': current.get('id'),
+            'reviewed_by_name': current.get('full_name'),
+            'reviewed_at': now_iso(),
+            'review_remark': (body.remark or '').strip() or None,
+            'payment_id': payment.id,
+            'receipt_number': payment.receipt_number,
+        }}
+    )
+    await log_audit(action='discount_approval.approve', current_user=current,
+                    school_id=doc['school_id'], entity_type='discount_approval',
+                    entity_id=approval_id,
+                    details={'student': doc.get('student_name'), 'discount': doc.get('discount'),
+                             'payment_id': payment.id, 'receipt': payment.receipt_number})
+    return {
+        'ok': True,
+        'status': 'approved',
+        'payment_id': payment.id,
+        'receipt_number': payment.receipt_number,
+        'payment': payment.model_dump(),
+    }
+
+
+@api.post('/discount-approvals/{approval_id}/reject',
+          dependencies=[Depends(require_roles('owner', 'super_admin'))])
+async def reject_discount_request(approval_id: str, body: DiscountApprovalReview,
+                                  current=Depends(get_current_user)):
+    doc = await discount_approvals_col.find_one({'id': approval_id}, {'_id': 0})
+    if not doc:
+        raise HTTPException(404, 'Approval not found')
+    if doc.get('status') != 'pending':
+        raise HTTPException(400, f"Approval already {doc.get('status')}")
+    await discount_approvals_col.update_one(
+        {'id': approval_id},
+        {'$set': {
+            'status': 'rejected',
+            'reviewed_by_id': current.get('id'),
+            'reviewed_by_name': current.get('full_name'),
+            'reviewed_at': now_iso(),
+            'review_remark': (body.remark or '').strip() or None,
+        }}
+    )
+    await log_audit(action='discount_approval.reject', current_user=current,
+                    school_id=doc['school_id'], entity_type='discount_approval',
+                    entity_id=approval_id,
+                    details={'student': doc.get('student_name'),
+                             'discount': doc.get('discount'),
+                             'reason': body.remark})
+    return {'ok': True, 'status': 'rejected'}
 
 
 @api.post('/payments/razorpay/order')
@@ -1786,7 +1988,7 @@ async def analytics(request: Request, current=Depends(get_current_user),
 # =====================================================
 # ENHANCED REPORTS - Fee Status per student (paid/pending)
 # =====================================================
-@api.get('/reports/fee-status', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant'))])
+@api.get('/reports/fee-status', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant', 'owner'))])
 async def report_fee_status(request: Request, current=Depends(get_current_user),
                             school_id: Optional[str] = None,
                             class_id: Optional[str] = None,
@@ -2089,7 +2291,7 @@ def _fee_status_row_to_list(r: Dict[str, Any]) -> List[Any]:
 
 
 @api.get('/reports/monthly-dues.xlsx',
-         dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant'))])
+         dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant', 'owner'))])
 async def report_monthly_dues_xlsx(request: Request,
                                    current=Depends(get_current_user),
                                    school_id: Optional[str] = None,
@@ -2259,7 +2461,7 @@ _FS_QP = dict(
 )
 
 
-@api.get('/reports/fee-status.pdf', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant'))])
+@api.get('/reports/fee-status.pdf', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant', 'owner'))])
 async def report_fee_status_pdf(request: Request, current=Depends(get_current_user),
                                 school_id: Optional[str] = None,
                                 class_id: Optional[str] = None,
@@ -2306,7 +2508,7 @@ async def report_fee_status_pdf(request: Request, current=Depends(get_current_us
                              headers={'Content-Disposition': 'inline; filename="fee_status_report.pdf"'})
 
 
-@api.get('/reports/fee-status.xlsx', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant'))])
+@api.get('/reports/fee-status.xlsx', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant', 'owner'))])
 async def report_fee_status_xlsx(request: Request, current=Depends(get_current_user),
                                  school_id: Optional[str] = None,
                                  class_id: Optional[str] = None,
@@ -2405,7 +2607,7 @@ async def report_fee_status_xlsx(request: Request, current=Depends(get_current_u
                              headers={'Content-Disposition': 'attachment; filename="fee_status_report.xlsx"'})
 
 
-@api.get('/reports/fee-status.csv', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant'))])
+@api.get('/reports/fee-status.csv', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant', 'owner'))])
 async def report_fee_status_csv(request: Request, current=Depends(get_current_user),
                                 school_id: Optional[str] = None,
                                 class_id: Optional[str] = None,

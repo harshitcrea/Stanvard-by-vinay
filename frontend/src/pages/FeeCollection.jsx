@@ -37,6 +37,7 @@ export default function FeeCollection() {
   // Manual items (for custom/annual mode)
   const [items, setItems] = useState([]);
   const [discount, setDiscount] = useState(0);
+  const [discountReason, setDiscountReason] = useState('');
   const [lateFee, setLateFee] = useState(0);
   const [mode, setMode] = useState('cash');
   const [txnRef, setTxnRef] = useState('');
@@ -146,15 +147,21 @@ export default function FeeCollection() {
 
   const submit = async () => {
     if (!canSubmit) { toast.error('Select student and at least one fee item'); return; }
+    const discountNum = Number(discount || 0);
+    if (discountNum > 0 && !discountReason.trim()) {
+      toast.error('Discount reason is required for owner approval');
+      return;
+    }
     setSaving(true);
     const payload = {
       student_id: studentId,
       items: currentItems,
-      discount: Number(discount || 0),
+      discount: discountNum,
       late_fee: Number(lateFee || 0),
       payment_mode: mode,
       txn_ref: txnRef,
       remarks: remarks || (tab === 'monthly' ? `Monthly fee: ${monthlyItems.map((i) => i.period).join(', ')}` : (tab === 'full' ? 'Annual/Full-year payment' : remarks)),
+      discount_reason: discountNum > 0 ? discountReason.trim() : undefined,
     };
     try {
       if (mode === 'razorpay') {
@@ -184,13 +191,21 @@ export default function FeeCollection() {
         rzp.open();
       } else {
         const { data: payment } = await api.post('/payments/collect', payload);
-        toast.success(`Receipt ${payment.receipt_number} downloaded`, {
-          description: 'One page with Office copy + Parent copy (A4 landscape).',
-          action: { label: 'Re-download', onClick: () => downloadReceipt(payment.id, payment.receipt_number) },
-        });
-        // Auto-download the 2-up A4 landscape receipt for admin office + parent copy
-        downloadReceipt(payment.id, payment.receipt_number);
-        resetForm();
+        if (payment?.status === 'pending_approval') {
+          toast.success('Sent to Owner for approval', {
+            description: `Discount ${money(discountNum)} on ${selected?.full_name || 'student'} — awaiting owner approval. Receipt will be available once approved.`,
+            duration: 6000,
+          });
+          resetForm();
+        } else {
+          toast.success(`Receipt ${payment.receipt_number} downloaded`, {
+            description: 'One page with Office copy + Parent copy (A4 landscape).',
+            action: { label: 'Re-download', onClick: () => downloadReceipt(payment.id, payment.receipt_number) },
+          });
+          // Auto-download the 2-up A4 landscape receipt for admin office + parent copy
+          downloadReceipt(payment.id, payment.receipt_number);
+          resetForm();
+        }
       }
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to collect payment');
@@ -221,7 +236,7 @@ export default function FeeCollection() {
   const openReceipt = (id) => downloadReceipt(id);
 
   const resetForm = () => {
-    setDiscount(0); setLateFee(0); setMode('cash'); setTxnRef(''); setRemarks('');
+    setDiscount(0); setDiscountReason(''); setLateFee(0); setMode('cash'); setTxnRef(''); setRemarks('');
     setSelectedMonths({});
     if (studentId) loadSchedule(studentId);
   };
@@ -371,6 +386,26 @@ export default function FeeCollection() {
                 <Label className="text-xs">Discount (₹)</Label>
                 <Input data-testid="fee-collect-discount-input" type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} />
               </div>
+              {Number(discount || 0) > 0 && (
+                <div className="grid gap-1.5 rounded-md border border-amber-300 bg-amber-50 p-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="h-4 w-4 mt-0.5 text-amber-700 shrink-0" />
+                    <div className="text-[11px] text-amber-900 leading-snug">
+                      <div className="font-semibold">Owner approval required</div>
+                      <div>This discounted payment will be sent to the Owner. The receipt will be generated only after approval.</div>
+                    </div>
+                  </div>
+                  <Label className="text-xs mt-1">Reason for Discount <span className="text-red-600">*</span></Label>
+                  <Textarea
+                    data-testid="fee-collect-discount-reason-input"
+                    rows={2}
+                    placeholder="e.g. Sibling concession, scholarship, staff ward…"
+                    value={discountReason}
+                    onChange={(e) => setDiscountReason(e.target.value)}
+                    className="bg-white"
+                  />
+                </div>
+              )}
               <div className="grid gap-1.5">
                 <Label className="text-xs">Late Fee (₹)</Label>
                 <Input data-testid="fee-collect-latefee-input" type="number" value={lateFee} onChange={(e) => setLateFee(e.target.value)} />
@@ -402,7 +437,7 @@ export default function FeeCollection() {
               <Textarea rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
             </div>
             <Button data-testid="fee-collect-generate-receipt-button" onClick={submit} disabled={saving || !canSubmit} className="w-full mt-4 h-11 gap-2">
-              <Receipt className="h-4 w-4" /> {saving ? 'Processing…' : mode === 'razorpay' ? 'Pay Online' : 'Generate Receipt'}
+              <Receipt className="h-4 w-4" /> {saving ? 'Processing…' : mode === 'razorpay' ? 'Pay Online' : (Number(discount || 0) > 0 ? 'Send for Owner Approval' : 'Generate Receipt')}
             </Button>
           </Card>
         </div>

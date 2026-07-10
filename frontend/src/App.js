@@ -29,6 +29,7 @@ import Settings from '@/pages/Settings';
 import Schools from '@/pages/Schools';
 import Users from '@/pages/Users';
 import Analytics from '@/pages/Analytics';
+import Approvals from '@/pages/Approvals';
 
 import ParentHome from '@/pages/parent/ParentHome';
 import ParentPay from '@/pages/parent/ParentPay';
@@ -68,12 +69,13 @@ function App() {
             <Route path="/gallery" element={<ProtectedRoute roles={['super_admin', 'school_admin']}><Gallery /></ProtectedRoute>} />
             <Route path="/staff" element={<ProtectedRoute roles={['super_admin', 'school_admin']}><Staff /></ProtectedRoute>} />
             <Route path="/notifications" element={<ProtectedRoute roles={['super_admin', 'school_admin', 'teacher']}><Notifications /></ProtectedRoute>} />
-            <Route path="/reports" element={<ProtectedRoute roles={['super_admin', 'school_admin', 'accountant']}><Reports /></ProtectedRoute>} />
+            <Route path="/reports" element={<ProtectedRoute roles={['super_admin', 'school_admin', 'accountant', 'owner']}><Reports /></ProtectedRoute>} />
             <Route path="/audit-logs" element={<ProtectedRoute roles={['super_admin', 'school_admin']}><AuditLogs /></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute roles={['super_admin', 'school_admin']}><Settings /></ProtectedRoute>} />
             <Route path="/schools" element={<ProtectedRoute roles={['super_admin']}><Schools /></ProtectedRoute>} />
-            <Route path="/users" element={<ProtectedRoute roles={['super_admin', 'school_admin']}><Users /></ProtectedRoute>} />
-            <Route path="/analytics" element={<ProtectedRoute roles={['super_admin', 'school_admin', 'accountant']}><Analytics /></ProtectedRoute>} />
+            <Route path="/users" element={<ProtectedRoute roles={['super_admin', 'school_admin', 'owner']}><Users /></ProtectedRoute>} />
+            <Route path="/analytics" element={<ProtectedRoute roles={['super_admin', 'school_admin', 'accountant', 'owner']}><Analytics /></ProtectedRoute>} />
+            <Route path="/approvals" element={<ProtectedRoute roles={['super_admin', 'school_admin', 'accountant', 'owner']}><Approvals /></ProtectedRoute>} />
 
             {/* Parent portal */}
             <Route path="/parent" element={<ProtectedRoute roles={['parent']}><ParentHome /></ProtectedRoute>} />

@@ -107,8 +107,251 @@ user_problem_statement: |
   New requests:
   1. Make the fee structure editable (admins can edit/delete existing fee heads & fee plans, not just add).
   2. Add monthly fee integration on Parent Dashboard: show two options — Pay Monthly and Pay Fully.
+  3. NEW (July 2026): Introduce an "Owner" role that must approve any DISCOUNTED fee
+     collection by admins/accountants before the receipt is generated. Non-discounted
+     payments continue to work as before. Owners can access Home (Dashboard),
+     Analytics, Reports and Users. Home shows an "Approval Requests" panel.
+     Created 2 owner accounts:
+       - Satya Prakash Mundra  → satya.mundra@stanvard.school / Mundra@Satya2026
+       - Mrityunjay Mundra     → mrityunjay.mundra@stanvard.school / Mundra@Mrityunjay2026
 
 backend:
+  - task: "Discount approval flow (POST /api/payments/collect gates discounts)"
+    implemented: true
+    working: true
+    file: "backend/server.py, backend/models.py, backend/database.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Added new 'owner' role. Extended PaymentCreate with an optional
+            `discount_reason` field. Modified POST /api/payments/collect:
+              - If discount > 0 AND role != super_admin:
+                 - `discount_reason` is required (400 otherwise).
+                 - No payment or receipt is created.
+                 - A DiscountApproval doc (status='pending') is inserted with a
+                   full snapshot of the requested items, discount, mode and
+                   student context; response = {status: 'pending_approval',
+                   approval_id, message, approval}.
+              - Else → normal _finalize_payment path (unchanged).
+            Added collection `discount_approvals`.
+            Manual curl tests verified: no-discount path returns receipt, discount
+            without reason → 400, discount + reason → 'pending_approval'.
+        - working: true
+          agent: "testing"
+          comment: |
+            ✅ COMPREHENSIVE TESTING COMPLETE (7/7 tests passed - 100%)
+            
+            Tested POST /api/payments/collect with discount approval workflow:
+            
+            1a. ✓ No discount (discount=0): Returns 200 with status='success' and receipt_number
+            1b. ✓ Discount without reason: Returns 400 with "Discount reason is required" message
+            1c. ✓ Discount with reason (accountant): Returns 200 with status='pending_approval', approval_id, and approval object
+                - Verified NO payment document created yet (correct behavior)
+            1d. ✓ Super admin with discount: Bypasses approval and returns payment immediately with status='success'
+            
+            All scenarios working correctly. Discount gating logic is properly implemented.
+
+  - task: "Discount approval endpoints (list/count/approve/reject)"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            New endpoints under /api/discount-approvals:
+              - GET  /discount-approvals?status=pending|approved|rejected|all
+                * Owner sees all approvals in their scoped school.
+                * super_admin sees all (optionally filtered by X-School-Id).
+                * school_admin / accountant only see the ones THEY submitted.
+              - GET  /discount-approvals/pending-count (badge counter)
+              - GET  /discount-approvals/{id}
+              - POST /discount-approvals/{id}/approve  (owner + super_admin only)
+                    → runs _finalize_payment as the ORIGINAL requester, so
+                      collected_by_* stays correct, generates the receipt,
+                      stamps discount_approved_by_* on the payment doc, then
+                      marks approval status='approved', receipt_number filled.
+              - POST /discount-approvals/{id}/reject   (owner + super_admin only)
+                    → sets status='rejected' + review_remark, no payment created.
+            RBAC: accountant.approve → 403 (verified). Owner.approve → 200 with
+            receipt number generated (verified via curl).
+        - working: true
+          agent: "testing"
+          comment: |
+            ✅ COMPREHENSIVE TESTING COMPLETE (28/28 tests passed - 100%)
+            
+            **GET /api/discount-approvals (List & Filter):**
+            2a. ✓ Owner without query param: Returns all approvals (found 3 approvals)
+            2b. ✓ Owner with ?status=pending: Returns only pending approvals (found 2)
+            2c. ✓ Owner with ?status=approved: Returns only approved approvals (found 1)
+            2d. ✓ Owner with ?status=rejected: Returns only rejected approvals (found 0)
+            2e. ✓ Accountant: Returns only their own submissions (found 3)
+            2f. ✓ Parent: Returns 403 Forbidden (correct RBAC)
+            2g. ✓ GET /api/discount-approvals/pending-count: Returns {count: 2}
+            
+            **GET /api/discount-approvals/{id} (RBAC):**
+            3a. ✓ Owner can get any approval by ID
+            3b. ✓ Accountant can get own approval by ID
+            3c. ✓ Parent returns 403 Forbidden
+            
+            **POST /api/discount-approvals/{id}/approve:**
+            4a. ✓ Accountant cannot approve: Returns 403 (correct RBAC)
+            4b. ✓ Owner approve: Returns 200 with ok=True, status='approved', payment_id, receipt_number
+            4c. ✓ DiscountApproval doc updated: status='approved', reviewed_by_name, reviewed_at, payment_id, receipt_number all set
+            4d. ✓ Payment doc created with correct fields:
+                - status='success', discount=100, discount_approval_id, discount_reason='Sibling discount'
+                - discount_approved_by_id and discount_approved_by_name set to owner
+                - **CRITICAL: collected_by_name reflects the ORIGINAL requester (accountant), NOT the owner** ✓
+            4e. ✓ Receipt PDF generated: application/pdf, 3595 bytes, valid PDF signature
+            4f. ✓ Approving already-approved doc: Returns 400 (correct validation)
+            
+            **POST /api/discount-approvals/{id}/reject:**
+            5a. ✓ Created new pending approval for rejection test
+            5b. ✓ Owner reject: Returns 200 with ok=True, status='rejected'
+            5c. ✓ DiscountApproval doc updated: status='rejected', reviewed_by_name, reviewed_at, review_remark all set
+            5d. ✓ NO payment created after rejection (verified)
+            5e. ✓ Rejecting already-rejected doc: Returns 400 (correct validation)
+            
+            All endpoints working correctly with proper RBAC, validation, and business logic.
+
+  - task: "Owner role RBAC (read access to reports/analytics/users)"
+    implemented: true
+    working: true
+    file: "backend/server.py, backend/models.py"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Added 'owner' to ROLES. Extended require_roles list on
+            /reports/fee-status (+ .pdf/.xlsx/.csv), /reports/monthly-dues.xlsx,
+            /payments/collect (owner blocked from collecting; only relevant for
+            future direct calls — UI hides it) so owner can read reports.
+            /users, /schools, /dashboard/summary, /analytics, /analytics/fees
+            already work role-scoped for owner via existing logic (owner has
+            school_id set, so they see their branch).
+            Verified via curl: my-schools (200), dashboard/summary (200),
+            analytics (200), users (200), reports/collection (200),
+            reports/fee-status (200).
+        - working: true
+          agent: "testing"
+          comment: |
+            ✅ COMPREHENSIVE TESTING COMPLETE (9/9 tests passed - 100%)
+            
+            Tested Owner READ RBAC on all required endpoints:
+            
+            6. ✓ GET /api/auth/my-schools: Returns 200
+            6. ✓ GET /api/dashboard/summary: Returns 200
+            6. ✓ GET /api/users: Returns 200
+            6. ✓ GET /api/analytics: Returns 200
+            6. ✓ GET /api/analytics/fees: Returns 200
+            6. ✓ GET /api/reports/collection?start=2026-01-01&end=2026-12-31: Returns 200
+            6. ✓ GET /api/reports/fee-status: Returns 200
+            6. ✓ GET /api/schools: Returns 200
+            6x. ✓ Owner is scoped to KNP school (verified via /api/auth/my-schools)
+            
+            All owner READ endpoints working correctly with proper school scoping.
+
+  - task: "Owner account seed script"
+    implemented: true
+    working: true
+    file: "backend/create_owners.py"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "main"
+          comment: |
+            Script creates/updates 2 owner accounts scoped to KNP branch.
+            Idempotent — safe to re-run. Passwords stored via bcrypt (passlib).
+            Successfully executed: 2 UPDATED users, both role='owner', status='active'.
+
+frontend:
+  - task: "Discount reason field + pending-approval response handling in Fee Collection"
+    implemented: true
+    working: "NA"
+    file: "frontend/src/pages/FeeCollection.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            When discount > 0, a mandatory "Reason for Discount" textarea appears
+            (data-testid: fee-collect-discount-reason-input) with an amber banner
+            explaining owner approval is required. Submit button label switches
+            to "Send for Owner Approval". If the API returns
+            {status: 'pending_approval'}, we DO NOT download a receipt — instead
+            a success toast confirms the request was sent. Zero-discount flow
+            unchanged (receipt still auto-downloads).
+
+  - task: "Owner navigation + role label"
+    implemented: true
+    working: "NA"
+    file: "frontend/src/components/layout/Sidebar.jsx, frontend/src/components/layout/Header.jsx, frontend/src/App.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Sidebar `navFor.owner` = [Home, Approvals, Analytics, Reports, Users].
+            Header roleLabel updated with 'Owner'.
+            Added `/approvals` route (owner + super_admin + school_admin + accountant).
+            Extended `/users`, `/analytics`, `/reports` to allow role 'owner'.
+
+  - task: "Pending Approvals panel on Dashboard"
+    implemented: true
+    working: "NA"
+    file: "frontend/src/components/PendingApprovalsPanel.jsx, frontend/src/pages/Dashboard.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            New reusable panel `<PendingApprovalsPanel />` inserted on Dashboard
+            between second KPI row and Fee Collection chart. Visible for roles
+            owner / super_admin / school_admin / accountant.
+              - Owners see all pending in their school scope with Approve / Reject
+                actions (via ApprovalReviewDialog).
+              - Admin/Accountant see only their own submitted pending requests
+                (read-only).
+            Row shows student, class, discount amount, requester (for owners) and
+            the discount reason quote.
+
+  - task: "Approvals page (full list, filters, review dialog, receipt download)"
+    implemented: true
+    working: "NA"
+    file: "frontend/src/pages/Approvals.jsx, frontend/src/components/ApprovalReviewDialog.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            /approvals page with Pending / Approved / Rejected / All tabs plus
+            search over student, admission#, requester and reason. Each row shows
+            status badge and, when approved, an inline "Receipt" button that
+            downloads the PDF. The review dialog shows the full itemised bill
+            (subtotal, late fee, discount, net payable), student, reason and
+            (for owners on pending) Approve & Generate Receipt / Reject buttons.
+
+## Legacy backend tasks (previous work, retained for history):
   - task: "Fee status report — extended fields & filters"
     implemented: true
     working: true
@@ -631,18 +874,57 @@ frontend_placeholder:
 
 metadata:
   created_by: "main_agent"
-  version: "1.5"
-  test_sequence: 16
+  version: "1.6"
+  test_sequence: 18
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Super-Admin receipt EDIT / VOID / RESTORE endpoints (tested, working)"
+    - "Discount approval flow (POST /api/payments/collect gates discounts)"
+    - "Discount approval endpoints (list/count/approve/reject)"
+    - "Owner role RBAC (read access to reports/analytics/users)"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
 
 agent_communication:
+    - agent: "main"
+      message: |
+        Implemented the Owner discount-approval workflow for Stanvard School ERP.
+
+        CREDENTIALS FOR TESTING:
+          - Owner (Satya Prakash Mundra):   satya.mundra@stanvard.school     / Mundra@Satya2026
+          - Owner (Mrityunjay Mundra):      mrityunjay.mundra@stanvard.school / Mundra@Mrityunjay2026
+          - Accountant:                     accountant@stanvard.school       / Accountant@2026
+          - Super Admin:                    superadmin@stanvard.school       / Stanvard@2026
+
+        BACKEND — please verify:
+          1. POST /api/payments/collect (accountant token):
+             a) items only, discount=0                 → 200 with payment.status='success' and receipt_number
+             b) items + discount>0 (no discount_reason) → 400 "Discount reason is required..."
+             c) items + discount>0 + discount_reason    → 200 with {status:'pending_approval', approval_id, approval:{...}}
+                                                          — NO Payment doc should be created and no receipt.
+          2. GET /api/discount-approvals?status=pending (owner token) → shows the pending row.
+             GET as accountant → shows ONLY their own submissions.
+             GET as parent → 403.
+          3. POST /api/discount-approvals/{id}/approve (owner) → 200 {status:'approved', receipt_number, payment_id}
+             The corresponding Payment doc has status='success', discount_approval_id, discount_reason,
+             discount_approved_by_* stamped. Receipt PDF should download via
+             GET /api/payments/{payment_id}/receipt.pdf.
+          4. POST /api/discount-approvals/{id}/approve (accountant) → 403.
+          5. POST /api/discount-approvals/{id}/reject (owner, body {remark}) on a fresh pending doc → 200 {status:'rejected'}
+             No payment created.
+          6. Approving/rejecting an already-reviewed doc → 400.
+          7. Owner READ RBAC — all should return 200 for the owner token:
+             /api/auth/my-schools, /api/dashboard/summary, /api/users, /api/analytics,
+             /api/reports/collection, /api/reports/fee-status.
+             Owner is scoped to KNP branch (school_id set on the user doc).
+
+        FRONTEND (only run if user explicitly asks): the new UI (login as owner → dashboard shows
+        "Approval Requests" panel; fee collection with discount shows amber banner + reason textarea +
+        "Send for Owner Approval" button; /approvals page with tabs and Review dialog) is in place but
+        awaits user's OK before frontend testing.
+
     - agent: "testing"
       message: |
         ✅ MOBILE RESPONSIVENESS TESTING COMPLETE - ALL TESTS PASSED
@@ -918,3 +1200,76 @@ agent_communication:
         The only minor issue is dashboard collection aggregation timing, which is a separate concern.
         
         Test script: /app/backend_test.py (52 comprehensive tests)
+
+    - agent: "testing"
+      message: |
+        ✅ DISCOUNT APPROVAL WORKFLOW TESTING COMPLETE (45/45 tests passed - 100% SUCCESS RATE)
+        
+        Comprehensive testing of the NEW Owner Discount Approval workflow completed successfully.
+        
+        **TEST RESULTS BY CATEGORY:**
+        
+        **1. POST /api/payments/collect - Discount Approval Flow (7/7 passed):**
+        ✓ No discount (discount=0): Returns payment with status='success' and receipt_number
+        ✓ Discount without reason: Returns 400 with "Discount reason is required"
+        ✓ Discount with reason (accountant): Returns status='pending_approval' with approval_id
+        ✓ Verified NO payment document created for pending approvals
+        ✓ Super admin with discount: Bypasses approval and returns payment immediately
+        
+        **2. GET /api/discount-approvals - List & Filter (7/7 passed):**
+        ✓ Owner can list all approvals (found 3)
+        ✓ Owner can filter by status (pending/approved/rejected)
+        ✓ Accountant sees only their own submissions
+        ✓ Parent access returns 403 Forbidden (correct RBAC)
+        ✓ GET /api/discount-approvals/pending-count returns correct count
+        
+        **3. GET /api/discount-approvals/{id} - RBAC (3/3 passed):**
+        ✓ Owner can get any approval by ID
+        ✓ Accountant can get own approval by ID
+        ✓ Parent access returns 403 Forbidden
+        
+        **4. POST /api/discount-approvals/{id}/approve (6/6 passed):**
+        ✓ Accountant cannot approve (403 - correct RBAC)
+        ✓ Owner approve returns 200 with payment_id and receipt_number
+        ✓ DiscountApproval doc updated with status='approved', reviewed_by_*, payment_id, receipt_number
+        ✓ Payment doc created with all correct fields (status, discount, discount_approval_id, discount_reason, discount_approved_by_*)
+        ✓ **CRITICAL: collected_by_name reflects the ORIGINAL requester (accountant), NOT the owner** ✓
+        ✓ Receipt PDF generated correctly (application/pdf, 3595 bytes, valid signature)
+        ✓ Approving already-approved doc returns 400 (correct validation)
+        
+        **5. POST /api/discount-approvals/{id}/reject (5/5 passed):**
+        ✓ Owner reject returns 200 with status='rejected'
+        ✓ DiscountApproval doc updated with status='rejected', reviewed_by_*, review_remark
+        ✓ NO payment created after rejection (verified)
+        ✓ Rejecting already-rejected doc returns 400 (correct validation)
+        
+        **6. Owner READ RBAC (9/9 passed):**
+        ✓ GET /api/auth/my-schools (200)
+        ✓ GET /api/dashboard/summary (200)
+        ✓ GET /api/users (200)
+        ✓ GET /api/analytics (200)
+        ✓ GET /api/analytics/fees (200)
+        ✓ GET /api/reports/collection (200)
+        ✓ GET /api/reports/fee-status (200)
+        ✓ GET /api/schools (200)
+        ✓ Owner is scoped to KNP school (verified)
+        
+        **7. Regression - Earlier Features (4/4 passed):**
+        ✓ GET /api/fees/heads works
+        ✓ GET /api/fees/plans works
+        ✓ GET /api/fees/student/{id}/fee-schedule works (12 months)
+        ✓ Receipt PDF for existing payment works
+        
+        **KEY FINDINGS:**
+        - All discount approval endpoints working correctly
+        - RBAC properly enforced (owner/super_admin can approve/reject, accountant cannot)
+        - Payment.collected_by_name correctly reflects the ORIGINAL requester (accountant), not the approver (owner)
+        - Receipt PDF generation working for approved discounts
+        - No payment created for rejected approvals (correct behavior)
+        - Owner role has correct READ access to all required endpoints
+        - Owner is properly scoped to KNP school
+        - All earlier features (fee heads, fee plans, fee-schedule, receipt PDF) still working
+        
+        **NO ISSUES FOUND** - All functionality working as expected.
+        
+        Test script: /app/test_discount_approval.py (45 comprehensive tests)

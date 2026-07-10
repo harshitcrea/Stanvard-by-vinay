@@ -60,7 +60,7 @@ class SchoolUpdate(BaseModel):
 
 
 # ---------- USER / AUTH ----------
-ROLES = {'super_admin', 'school_admin', 'accountant', 'teacher', 'parent'}
+ROLES = {'super_admin', 'school_admin', 'accountant', 'teacher', 'parent', 'owner'}
 
 
 class User(BaseDoc):
@@ -355,6 +355,44 @@ class PaymentCreate(BaseModel):
     payment_mode: str = 'cash'
     txn_ref: Optional[str] = None
     remarks: Optional[str] = None
+    discount_reason: Optional[str] = None  # Required when discount > 0 (owner approval)
+
+
+class DiscountApproval(BaseDoc):
+    """Approval request raised whenever an admin/accountant applies a discount
+    on a manual (offline) payment. Once approved by an owner, the actual
+    Payment + receipt are generated automatically."""
+    school_id: str
+    student_id: str
+    student_name: str = ''
+    class_id: Optional[str] = None
+    class_name: Optional[str] = None
+    section: Optional[str] = None
+    admission_number: Optional[str] = None
+    items: List[PaymentLineItem] = Field(default_factory=list)
+    subtotal: float = 0.0
+    discount: float = 0.0
+    late_fee: float = 0.0
+    total: float = 0.0
+    payment_mode: str = 'cash'
+    txn_ref: Optional[str] = None
+    remarks: Optional[str] = None
+    discount_reason: str = ''
+    status: str = 'pending'  # pending|approved|rejected
+    requested_by_id: Optional[str] = None
+    requested_by_name: Optional[str] = None
+    requested_by_role: Optional[str] = None
+    requested_at: str = Field(default_factory=now_iso)
+    reviewed_by_id: Optional[str] = None
+    reviewed_by_name: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    review_remark: Optional[str] = None
+    payment_id: Optional[str] = None  # populated after approval
+    receipt_number: Optional[str] = None  # populated after approval
+
+
+class DiscountApprovalReview(BaseModel):
+    remark: Optional[str] = None
 
 
 class PaymentEdit(BaseModel):

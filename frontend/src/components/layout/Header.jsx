@@ -13,6 +13,7 @@ const roleLabel = {
   accountant: 'Accountant',
   teacher: 'Teacher',
   parent: 'Parent',
+  owner: 'Owner',
 };
 
 export const Header = () => {

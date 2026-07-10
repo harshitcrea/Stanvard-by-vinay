@@ -35,6 +35,7 @@ notifications_col = db['notifications']
 audit_col = db['audit_logs']
 settings_col = db['settings']
 counters_col = db['counters']
+discount_approvals_col = db['discount_approvals']
 
 
 async def get_next_sequence(name: str) -> int:

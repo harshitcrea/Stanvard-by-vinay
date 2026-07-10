@@ -7,6 +7,9 @@ import { useSchool } from '@/contexts/SchoolContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { Users, IndianRupee, CalendarCheck, UserPlus, Wallet, Sparkles, Megaphone, CalendarDays } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, AreaChart, Area, PieChart, Pie, Cell, Legend } from 'recharts';
+import { PendingApprovalsPanel } from '@/components/PendingApprovalsPanel';
+
+const APPROVAL_ROLES = new Set(['owner', 'super_admin', 'school_admin', 'accountant']);
 
 const KPI = ({ icon: Icon, label, value, sub, accent = 'primary', testid }) => (
   <Card data-testid={testid} className="p-5 border-border">
@@ -77,6 +80,12 @@ export default function Dashboard() {
         <KPI icon={CalendarDays} label="Upcoming Events" value={data?.upcoming_events?.length ?? '-'} sub="Next 30 days" />
         <KPI icon={Megaphone} label="Recent Circulars" value={data?.recent_circulars?.length ?? '-'} sub="Latest published" />
       </div>
+
+      {APPROVAL_ROLES.has(user?.role) && (
+        <div className="mb-4">
+          <PendingApprovalsPanel />
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-4">
         <Card className="xl:col-span-2 p-5 border-border">

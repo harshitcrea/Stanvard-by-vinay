@@ -4,7 +4,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import {
   LayoutDashboard, Users, GraduationCap, Wallet, Receipt, CalendarCheck,
   BookOpen, CalendarDays, Megaphone, Image, Users2, Bell, FileBarChart,
-  Settings, ShieldCheck, School, ClipboardList, HeartHandshake, BarChart3, Menu
+  Settings, ShieldCheck, School, ClipboardList, HeartHandshake, BarChart3, Menu,
+  BadgeCheck,
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 
@@ -17,6 +18,7 @@ const navFor = {
     { to: '/students', icon: GraduationCap, label: 'Students' },
     { to: '/fees', icon: Wallet, label: 'Fee Structures' },
     { to: '/fees/collect', icon: Receipt, label: 'Collect Fee' },
+    { to: '/approvals', icon: BadgeCheck, label: 'Approvals' },
     { to: '/receipts', icon: Receipt, label: 'Receipts' },
     { to: '/attendance', icon: CalendarCheck, label: 'Attendance' },
     { to: '/homework', icon: BookOpen, label: 'Homework' },
@@ -37,6 +39,7 @@ const navFor = {
     { to: '/students', icon: GraduationCap, label: 'Students' },
     { to: '/fees', icon: Wallet, label: 'Fee Structures' },
     { to: '/fees/collect', icon: Receipt, label: 'Collect Fee' },
+    { to: '/approvals', icon: BadgeCheck, label: 'Approvals' },
     { to: '/receipts', icon: Receipt, label: 'Receipts' },
     { to: '/attendance', icon: CalendarCheck, label: 'Attendance' },
     { to: '/homework', icon: BookOpen, label: 'Homework' },
@@ -54,9 +57,17 @@ const navFor = {
     { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
     { to: '/analytics', icon: BarChart3, label: 'Analytics' },
     { to: '/fees/collect', icon: Receipt, label: 'Collect Fee' },
+    { to: '/approvals', icon: BadgeCheck, label: 'My Approvals' },
     { to: '/receipts', icon: Receipt, label: 'Receipts' },
     { to: '/students', icon: GraduationCap, label: 'Students' },
     { to: '/reports', icon: FileBarChart, label: 'Reports' },
+  ],
+  owner: [
+    { to: '/', icon: LayoutDashboard, label: 'Home' },
+    { to: '/approvals', icon: BadgeCheck, label: 'Approvals' },
+    { to: '/analytics', icon: BarChart3, label: 'Analytics' },
+    { to: '/reports', icon: FileBarChart, label: 'Reports' },
+    { to: '/users', icon: Users, label: 'Users' },
   ],
   teacher: [
     { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
