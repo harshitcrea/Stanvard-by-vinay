@@ -844,12 +844,16 @@ async def _finalize_payment(school_id: str, body: PaymentCreate, current: dict,
     return payment
 
 
-@api.post('/payments/collect', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant', 'owner'))])
+@api.post('/payments/collect', dependencies=[Depends(require_roles('super_admin', 'school_admin', 'accountant'))])
 async def collect_payment(body: PaymentCreate, request: Request, current=Depends(get_current_user)):
     sid = resolve_school_id(current, body.school_id, request.headers.get('X-School-Id'))
-    # Discounted payments require owner approval before receipt is generated.
-    # Super_admin bypasses approval (they own the system).
-    if float(body.discount or 0) > 0 and current.get('role') != 'super_admin':
+    # Discounted payments ALWAYS require owner approval before receipt is
+    # generated. There is no bypass for super_admin / school_admin — the whole
+    # point of the workflow is that the school owner sees every discount.
+    # Owners themselves do not collect fees (UI does not expose the endpoint
+    # to them); if they ever hit it directly, they too must submit for peer
+    # approval — which is fine because owners are on both sides of the ledger.
+    if float(body.discount or 0) > 0:
         if not (body.discount_reason and body.discount_reason.strip()):
             raise HTTPException(400, 'Discount reason is required when a discount is applied')
         student = await students_col.find_one({'id': body.student_id}, {'_id': 0})
@@ -893,7 +897,7 @@ async def collect_payment(body: PaymentCreate, request: Request, current=Depends
             'message': 'Discount requires owner approval. Receipt will be generated after approval.',
             'approval': approval.model_dump(),
         }
-    # No discount (or super_admin) — collect immediately
+    # No discount — collect immediately
     payment = await _finalize_payment(sid, body, current)
     return payment.model_dump()
 
@@ -1061,6 +1065,15 @@ async def razorpay_create_order(body: RazorpayOrderRequest, request: Request,
         raise HTTPException(404, 'Student not found')
     if current['role'] == 'parent' and not parent_can_access_student(current, body.student_id):
         raise HTTPException(403, 'Forbidden')
+    # Discounts on online (razorpay) payments must also go through owner
+    # approval — but the online rails complicate the money flow if we take the
+    # payment first and reject later. So for online payments we simply reject
+    # discount>0 and instruct the collector to use the offline flow.
+    if float(body.discount or 0) > 0 and current['role'] in ('school_admin', 'accountant', 'super_admin'):
+        raise HTTPException(400, 'Discounts on online (Razorpay) payments are not allowed. '
+                                  'Please use the offline (cash/UPI/cheque/bank_transfer) mode so '
+                                  'the discount can be sent to the school owner for approval before '
+                                  'the receipt is generated.')
     subtotal = sum(i.amount for i in body.items)
     total = subtotal + body.late_fee - body.discount
     amount_paise = int(round(total * 100))
